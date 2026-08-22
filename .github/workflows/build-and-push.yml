@@ -1,0 +1,63 @@
+name: Reusable Build and Push to GHCR
+
+on:
+  workflow_call:
+    inputs:
+      image-name:
+        description: "Image name, e.g. full-stack-app-backend"
+        required: true
+        type: string
+      context:
+        description: "Build context path, e.g. ./backend"
+        required: true
+        type: string
+      dockerfile:
+        description: "Dockerfile name relative to context"
+        required: false
+        type: string
+        default: Dockerfile
+    secrets:
+      WATCHTOWER_TOKEN:
+        required: false
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      # The Pi is ARM64; GitHub's runners are x86_64, so cross-build via QEMU
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v5
+        with:
+          context: ${{ inputs.context }}
+          file: ${{ inputs.context }}/${{ inputs.dockerfile }}
+          push: true
+          platforms: linux/arm64
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/${{ inputs.image-name }}:latest
+            ghcr.io/${{ github.repository_owner }}/${{ inputs.image-name }}:${{ github.sha }}
+
+      # Optional: skip this step entirely if you're relying on Watchtower's
+      # polling instead of instant updates (see Step 5)
+      - name: Trigger instant Watchtower update
+        if: ${{ secrets.WATCHTOWER_TOKEN != '' }}
+        run: |
+          curl -s -H "Authorization: Bearer ${{ secrets.WATCHTOWER_TOKEN }}" \
+            "https://update.yourdomain.com/v1/update" || true
